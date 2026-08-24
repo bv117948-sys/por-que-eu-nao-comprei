@@ -49,6 +49,35 @@ def calcular_total_substituicoes(
     )
 
 
+def calcular_taxa_decisao(
+    dados: pd.DataFrame,
+    decisao: str,
+) -> float:
+    """Calcula a participação percentual de uma decisão."""
+    total = len(dados)
+    if total == 0:
+        return 0.0
+
+    quantidade = int((dados["decisao"] == decisao).sum())
+    return quantidade / total * 100
+
+
+def calcular_taxa_compra(dados: pd.DataFrame) -> float:
+    return calcular_taxa_decisao(dados, "Comprei")
+
+
+def calcular_taxa_substituicao(dados: pd.DataFrame) -> float:
+    return calcular_taxa_decisao(dados, "Troquei")
+
+
+def calcular_taxa_desistencia(dados: pd.DataFrame) -> float:
+    return calcular_taxa_decisao(dados, "Desisti")
+
+
+def calcular_taxa_espera(dados: pd.DataFrame) -> float:
+    return calcular_taxa_decisao(dados, "Esperei")
+
+
 def calcular_diferenca_desembolso_substituicoes(
     dados: pd.DataFrame,
 ) -> float:
@@ -210,3 +239,16 @@ def tabela_substituicoes(
             "diferenca_desembolso",
         ]
     ]
+
+
+def tabela_decisoes_por_categoria(
+    dados: pd.DataFrame,
+) -> pd.DataFrame:
+    """Conta as decisões registradas em cada categoria."""
+    if dados.empty:
+        return pd.DataFrame()
+
+    return pd.crosstab(
+        dados["categoria"],
+        dados["decisao"],
+    )

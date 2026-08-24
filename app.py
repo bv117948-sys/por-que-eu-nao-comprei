@@ -19,10 +19,15 @@ import streamlit as st
 
 from analytics import (
     calcular_diferenca_desembolso_substituicoes,
+    calcular_taxa_compra,
+    calcular_taxa_desistencia,
+    calcular_taxa_espera,
+    calcular_taxa_substituicao,
     calcular_total_desistencias,
     calcular_total_registros,
     calcular_total_substituicoes,
     diferenca_preco_esperado,
+    tabela_decisoes_por_categoria,
     tabela_percepcao_precos,
     tabela_substituicoes,
 )
@@ -59,6 +64,11 @@ def formatar_moeda(valor: float | None) -> str:
 
     formatado = f"{valor:,.2f}"
     return f"R$ {formatado.replace(',', 'X').replace('.', ',').replace('X', '.')}"
+
+
+def formatar_percentual(valor: float) -> str:
+    """Formata um percentual com decimal brasileiro."""
+    return f"{valor:.1f}%".replace(".", ",")
 
 
 try:
@@ -288,196 +298,224 @@ with aba_dashboard:
 
     else:
 
-        total = calcular_total_registros(
-            dados
-        )
+        datas = pd.to_datetime(dados["data"], errors="coerce").dt.date
+        datas_validas = datas.dropna()
 
-        desistencias = (
-            calcular_total_desistencias(
-                dados
-            )
-        )
+        st.markdown("#### Filtros")
 
-        substituicoes = (
-            calcular_total_substituicoes(
-                dados
-            )
-        )
+        col_periodo, col_categoria, col_decisao, col_motivo = st.columns(4)
 
-        diferenca_desembolso = (
-            calcular_diferenca_desembolso_substituicoes(
-                dados
-            )
-        )
+        with col_periodo:
+            if datas_validas.empty:
+                periodo = ()
+                st.caption("Não há datas válidas para filtrar.")
+            else:
+                data_minima = datas_validas.min()
+                data_maxima = datas_validas.max()
+                periodo = st.date_input(
+                    "Período",
+                    value=(data_minima, data_maxima),
+                    min_value=data_minima,
+                    max_value=data_maxima,
+                    key="filtro_periodo_dashboard",
+                )
 
-
-        col1, col2, col3, col4 = (
-            st.columns(
-                4
-            )
-        )
-
-
-        col1.metric(
-            "Registros",
-            total,
-        )
-
-        col2.metric(
-            "Desistências",
-            desistencias,
-        )
-
-        col3.metric(
-            "Substituições",
-            substituicoes,
-        )
-
-        col4.metric(
-            "Diferença de desembolso",
-            formatar_moeda(diferenca_desembolso),
-            help=(
-                "Valor positivo: o substituto exigiu menor desembolso. "
-                "Valor negativo: o substituto exigiu maior desembolso."
-            ),
-        )
-
-
-        diferenca = (
-            diferenca_preco_esperado(
-                dados
-            )
-        )
-
-
-        if diferenca is not None:
-
-            st.metric(
-                (
-                    "Diferença média entre "
-                    "preço observado e esperado"
-                ),
-                formatar_moeda(diferenca),
+        with col_categoria:
+            filtro_categoria = st.selectbox(
+                "Categoria",
+                ["Todos", *CATEGORIAS],
+                key="filtro_categoria_dashboard",
             )
 
-
-        st.divider()
-
-
-        col_a, col_b = st.columns(
-            2
-        )
-
-
-        with col_a:
-
-            st.subheader(
-                "Decisões"
+        with col_decisao:
+            filtro_decisao = st.selectbox(
+                "Decisão",
+                ["Todos", *DECISOES],
+                key="filtro_decisao_dashboard",
             )
 
-            st.bar_chart(
-                dados[
-                    "decisao"
-                ].value_counts()
+        with col_motivo:
+            filtro_motivo = st.selectbox(
+                "Motivo",
+                ["Todos", *MOTIVOS],
+                key="filtro_motivo_dashboard",
             )
 
+        dados_filtrados = dados.copy()
 
-        with col_b:
+        if len(periodo) == 2:
+            data_inicio, data_fim = periodo
+            dados_filtrados = dados_filtrados[
+                datas.between(data_inicio, data_fim)
+            ].copy()
+        elif not datas_validas.empty:
+            st.info("Selecione as datas inicial e final do período.")
+            dados_filtrados = dados_filtrados.iloc[0:0].copy()
 
-            st.subheader(
-                "Motivos"
-            )
+        if filtro_categoria != "Todos":
+            dados_filtrados = dados_filtrados[
+                dados_filtrados["categoria"] == filtro_categoria
+            ].copy()
 
-            st.bar_chart(
-                dados[
-                    "motivo"
-                ].value_counts()
-            )
+        if filtro_decisao != "Todos":
+            dados_filtrados = dados_filtrados[
+                dados_filtrados["decisao"] == filtro_decisao
+            ].copy()
 
+        if filtro_motivo != "Todos":
+            dados_filtrados = dados_filtrados[
+                dados_filtrados["motivo"] == filtro_motivo
+            ].copy()
 
-        st.divider()
-
-
-        st.subheader(
-            "Percepção de preço"
-        )
-
-
-        percepcao = (
-            tabela_percepcao_precos(
-                dados
-            )
-        )
-
-
-        if percepcao.empty:
-
-            st.caption(
-                "Preencha o preço esperado "
-                "em alguns registros para "
-                "ver essa análise."
-            )
+        if dados_filtrados.empty:
+            st.info("Nenhum registro corresponde aos filtros selecionados.")
 
         else:
 
-            percepcao_exibicao = percepcao.copy()
-            for coluna in ["preco_esperado", "preco_observado"]:
-                percepcao_exibicao[coluna] = percepcao_exibicao[coluna].map(formatar_moeda)
+            total = calcular_total_registros(
+                dados_filtrados
+            )
 
-            st.dataframe(
-                percepcao_exibicao.rename(
-                    columns={
-                        "diferenca_pct":
-                            "diferença (%)"
-                    }
+            desistencias = calcular_total_desistencias(dados_filtrados)
+            substituicoes = calcular_total_substituicoes(dados_filtrados)
+            diferenca_desembolso = calcular_diferenca_desembolso_substituicoes(
+                dados_filtrados
+            )
+
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("Registros", total)
+            col2.metric("Desistências", desistencias)
+            col3.metric("Substituições", substituicoes)
+            col4.metric(
+                "Diferença de desembolso",
+                formatar_moeda(diferenca_desembolso),
+                help=(
+                    "Valor positivo: o substituto exigiu menor desembolso. "
+                    "Valor negativo: o substituto exigiu maior desembolso."
                 ),
-                use_container_width=True,
-                hide_index=True,
             )
 
-
-        st.subheader(
-            "Substituições e diferença de desembolso"
-        )
-
-
-        trocas = tabela_substituicoes(
-            dados
-        )
-
-
-        if trocas.empty:
-
-            st.caption(
-                "Registre trocas com preço "
-                "do substituto para ver "
-                "essa análise."
+            st.markdown("#### Taxas de decisão")
+            taxa1, taxa2, taxa3, taxa4 = st.columns(4)
+            taxa1.metric(
+                "Taxa de compra",
+                formatar_percentual(calcular_taxa_compra(dados_filtrados)),
+            )
+            taxa2.metric(
+                "Taxa de substituição",
+                formatar_percentual(calcular_taxa_substituicao(dados_filtrados)),
+            )
+            taxa3.metric(
+                "Taxa de desistência",
+                formatar_percentual(calcular_taxa_desistencia(dados_filtrados)),
+            )
+            taxa4.metric(
+                "Taxa de espera",
+                formatar_percentual(calcular_taxa_espera(dados_filtrados)),
             )
 
-        else:
+            diferenca = diferenca_preco_esperado(dados_filtrados)
+            if diferenca is not None:
+                st.metric(
+                    "Diferença média entre preço observado e esperado",
+                    formatar_moeda(diferenca),
+                )
 
-            trocas_exibicao = trocas.copy()
-            for coluna in [
-                "preco_observado",
-                "preco_substituto",
-                "diferenca_desembolso",
-            ]:
-                trocas_exibicao[coluna] = trocas_exibicao[coluna].map(formatar_moeda)
+            st.divider()
 
-            st.dataframe(
-                trocas_exibicao.rename(
-                    columns={
-                        "diferenca_desembolso": "diferença de desembolso"
-                    }
-                ),
-                use_container_width=True,
-                hide_index=True,
+            col_a, col_b = st.columns(2)
+            with col_a:
+                st.subheader("Decisões")
+                contagem_decisoes: pd.DataFrame = (
+                    dados_filtrados["decisao"]
+                    .value_counts()
+                    .rename_axis("decisao")
+                    .reset_index(name="quantidade")
+                )
+                st.bar_chart(
+                    contagem_decisoes,
+                    x="decisao",
+                    y="quantidade",
+                )
+
+            with col_b:
+                st.subheader("Motivos")
+                contagem_motivos: pd.DataFrame = (
+                    dados_filtrados["motivo"]
+                    .value_counts()
+                    .rename_axis("motivo")
+                    .reset_index(name="quantidade")
+                )
+                st.bar_chart(
+                    contagem_motivos,
+                    x="motivo",
+                    y="quantidade",
+                )
+
+            st.subheader("Decisões por categoria")
+            decisoes_por_categoria: pd.DataFrame = tabela_decisoes_por_categoria(
+                dados_filtrados
             )
+            st.bar_chart(decisoes_por_categoria)
 
-            st.caption(
-                "Valores positivos indicam menor desembolso com o substituto; "
-                "valores negativos indicam maior desembolso."
-            )
+            st.divider()
+
+            st.subheader("Percepção de preço")
+            percepcao = tabela_percepcao_precos(dados_filtrados)
+
+            if percepcao.empty:
+                st.caption(
+                    "Preencha o preço esperado em alguns registros para "
+                    "ver essa análise."
+                )
+            else:
+                percepcao_exibicao = percepcao.copy()
+                for coluna in ["preco_esperado", "preco_observado"]:
+                    percepcao_exibicao[coluna] = percepcao_exibicao[coluna].map(
+                        formatar_moeda
+                    )
+
+                st.dataframe(
+                    percepcao_exibicao.rename(
+                        columns={"diferenca_pct": "diferença (%)"}
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+            st.subheader("Substituições e diferença de desembolso")
+            trocas = tabela_substituicoes(dados_filtrados)
+
+            if trocas.empty:
+                st.caption(
+                    "Registre trocas com preço do substituto para ver "
+                    "essa análise."
+                )
+            else:
+                trocas_exibicao = trocas.copy()
+                for coluna in [
+                    "preco_observado",
+                    "preco_substituto",
+                    "diferenca_desembolso",
+                ]:
+                    trocas_exibicao[coluna] = trocas_exibicao[coluna].map(
+                        formatar_moeda
+                    )
+
+                st.dataframe(
+                    trocas_exibicao.rename(
+                        columns={
+                            "diferenca_desembolso": "diferença de desembolso"
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+                st.caption(
+                    "Valores positivos indicam menor desembolso com o substituto; "
+                    "valores negativos indicam maior desembolso."
+                )
 
 
 # ============================================================
@@ -527,16 +565,27 @@ with aba_historico:
         )
 
 
-        opcoes_exclusao = {
-            int(linha.id): f"{int(linha.id)} — {linha.produto} — {linha.data}"
-            for linha in dados.itertuples()
+        ids_registros = dados["id"].astype(int).tolist()
+        produtos_registros = dados["produto"].astype(str).tolist()
+        datas_registros = dados["data"].astype(str).tolist()
+
+        opcoes_exclusao: dict[int, str] = {
+            decisao_id: f"{decisao_id} — {produto_registro} — {data_registro}"
+            for decisao_id, produto_registro, data_registro in zip(
+                ids_registros,
+                produtos_registros,
+                datas_registros,
+            )
         }
 
+        def formatar_opcao_exclusao(decisao_id: int) -> str:
+            return opcoes_exclusao[decisao_id]
 
-        id_excluir = st.selectbox(
+
+        id_excluir: int = st.selectbox(
             "Selecione o registro",
-            list(opcoes_exclusao),
-            format_func=opcoes_exclusao.get,
+            ids_registros,
+            format_func=formatar_opcao_exclusao,
         )
 
 
@@ -559,7 +608,7 @@ with aba_historico:
             else:
 
                 try:
-                    excluiu = excluir_decisao(int(id_excluir))
+                    excluiu = excluir_decisao(id_excluir)
                 except sqlite3.Error:
                     st.error("Não foi possível excluir o registro. Tente novamente.")
                 else:
